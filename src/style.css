@@ -490,3 +490,9 @@ tbody tr:hover { background: #fbfaf6; }
 .advance-simulation p { margin: 6px 0 0; line-height: 1.5; }
 .category-recap-total.advance { background: #f9f3e8; border: 1px solid #ebdfc8; }
 @media (max-width: 600px) { .advance-item { flex-direction: column; } }
+.advance-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; margin-bottom: 8px; border-radius: 12px; background: #f2f6f4; color: #355c4e; font-size: .8rem; }
+.advance-batch-actions .button { margin-left: auto; }
+.advance-select { display: flex; align-items: center; gap: 7px; color: #355c4e; font-size: .75rem; font-weight: 700; cursor: pointer; }
+.advance-item .advance-select { margin-bottom: 8px; }
+.advance-select input { width: 16px; height: 16px; accent-color: #39745b; }
+.advance-confirm-list { margin: 0; padding-left: 20px; font-size: .85rem; line-height: 1.8; }

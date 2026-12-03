@@ -80,3 +80,22 @@ test('CSV and Excel distinguish category cost from company cash payments', async
     globalThis.window = oldWindow;
   }
 });
+
+test('batch selection and confirmation show only unpaid balances and totals', () => {
+  const other = { ...expense, id: 't2', category: 'Operasional', amount: 300000 };
+  const partial = [payments[0]];
+  const selectedState = { ...state, transactions: [expense, other], reimbursements: partial, selectedAdvances: ['t1', 't2'] };
+  const html = renderApp(selectedState);
+  assert.equal((html.match(/data-advance-select="/g) || []).length, 2);
+  assert.match(html, /2 dipilih - Rp\s*600\.000,00/);
+  assert.match(html, /data-advance-select-all checked/);
+  assert.match(html, /data-act="reimburse-selected"/);
+  const rows = [{ ...expense, balance: 300000 }, { ...other, balance: 300000 }];
+  const confirmation = renderApp({ ...selectedState, modal: { type: 'batch-reimbursement', rows } });
+  assert.match(confirmation, /Konfirmasi pelunasan 2 transaksi/);
+  assert.match(confirmation, /600\.000,00/);
+  assert.match(confirmation, /name="payment_date"/);
+  assert.match(confirmation, /data-kind="batch-reimbursement"/);
+  const settled = renderApp({ ...selectedState, reimbursements: payments, selectedAdvances: [] });
+  assert.equal((settled.match(/data-advance-select="/g) || []).length, 1);
+});

@@ -116,6 +116,14 @@ export async function saveReimbursement(values) {
   return data;
 }
 
+export async function reimburseAdvances(selections, paymentDate) {
+  const { data, error } = await supabase.rpc('reimburse_cashflow_advances', {
+    selections, paid_on: paymentDate,
+  });
+  if (error) throw error;
+  return data || [];
+}
+
 export async function deleteReimbursement(id) {
   const { error } = await supabase.from('cashflow_reimbursements').delete().eq('id', id);
   if (error) throw error;

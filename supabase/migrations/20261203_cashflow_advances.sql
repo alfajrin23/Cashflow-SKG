@@ -1,4 +1,4 @@
-﻿begin;
+begin;
 alter table public.cashflow_transactions add column if not exists is_advance boolean not null default false;
 alter table public.cashflow_transactions add constraint cashflow_advance_debit_check check (not is_advance or kind = 'debit');
 

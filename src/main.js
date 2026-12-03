@@ -1,7 +1,7 @@
 import { advancePaid } from './advances.js';
 import {
   deleteCashbook, deleteInvoice, deleteTransaction, deleteReimbursement, isConfigured, loadCashbooks, loadCustomerContracts, loadInputLogs, loadInvoices, loadProfile,
-  loadTransactions, loadReimbursements, loadWorkspaceUsers, saveReimbursement, saveCashbook, saveCustomerContract, saveInvoice, saveTransaction,
+  loadTransactions, loadReimbursements, loadWorkspaceUsers, saveReimbursement, reimburseAdvances, saveCashbook, saveCustomerContract, saveInvoice, saveTransaction,
   setReceiptSentToOffice, setWorkspaceId, setWorkspaceUserRole, supabase,
 } from './db.js';
 import { esc, money, formatAmountInput, parseAmountInput, statusForInvoice, today } from './helpers.js';
@@ -14,7 +14,7 @@ const state = {
   configured: isConfigured, session: null, profile: null, profileLoading: false,
   profileError: '', authMode: 'login', authMessage: '', authMessageType: 'info',
   month: now.slice(0, 7), today: now, tab: 'dashboard', transactions: [], reimbursements: [], cashbooks: [], invoices: [], contracts: [],
-  selectedCashbookId: '', inputLogs: [], profiles: [], category: '', kind: '', search: '', invoiceStatus: '', invoicePaymentStatus: '',
+  selectedCashbookId: '', selectedAdvances: [], inputLogs: [], profiles: [], category: '', kind: '', search: '', invoiceStatus: '', invoicePaymentStatus: '',
   expandedInvoiceCustomer: null, invoicePeriod: '', invoiceRecapExpanded: false,
   incomeWeek: '', incomePlanPeriod: 'week',
   loading: false, busy: false, error: '', modal: null, toast: null,
@@ -46,6 +46,7 @@ function notify(message, type = 'success') {
 
 function message(error) {
   const text = String(error?.message || error || 'Terjadi kesalahan.');
+  if (/reimburse_cashflow_advances/i.test(text)) return 'Fitur belum siap. Jalankan migrasi batch reimbursement di Supabase SQL Editor, lalu coba lagi.';
   if (/row-level security|permission denied|42501/i.test(text)) return 'Akses ditolak. Pastikan akun sudah terhubung ke workspace Cashflow SKG.';
   if (/failed to fetch|network/i.test(text)) return 'Tidak dapat terhubung ke Supabase. Periksa koneksi dan konfigurasi .env.local.';
   return text;
@@ -74,6 +75,7 @@ async function loadData({ withLogs = false, withUsers = false, withInvoices = fa
     }
     state.transactions = transactions;
     state.reimbursements = reimbursements;
+    state.selectedAdvances = [];
     if (logs) state.inputLogs = logs;
     if (profiles) state.profiles = profiles;
     if (invoices) state.invoices = invoices;
@@ -98,6 +100,7 @@ async function activateSession(session) {
   state.profiles = [];
   state.transactions = [];
   state.reimbursements = [];
+  state.selectedAdvances = [];
   state.cashbooks = [];
   state.selectedCashbookId = '';
   state.invoices = [];
@@ -413,6 +416,20 @@ async function handleClick(event) {
     } catch (error) { notify(message(error), 'error'); }
     return;
   }
+  if (act === 'reimburse-selected') {
+    const rows = state.transactions.filter((item) => state.selectedAdvances.includes(item.id)
+      && item.account_id === state.selectedCashbookId && item.is_advance)
+      .map((item) => ({ ...item, balance: Number(item.amount) - advancePaid(item, state.reimbursements) }))
+      .filter((item) => item.balance > 0);
+    if (!rows.length || rows.length !== state.selectedAdvances.length) {
+      state.selectedAdvances = [];
+      notify('Pilihan dana talangan sudah berubah. Pilih kembali transaksi yang ingin dilunasi.', 'error');
+      return;
+    }
+    state.modal = { type: 'batch-reimbursement', rows };
+    render();
+    return;
+  }
   if (act === 'reimburse') {
     const row = state.transactions.find((item) => item.id === button.dataset.id && item.is_advance);
     if (row) { state.modal = { type: 'reimbursement', row }; render(); }
@@ -548,8 +565,20 @@ function handleInput(event) {
 async function handleChange(event) {
   const target = event.target;
   if (target.form?.dataset.kind === 'transaction') updateAdvanceSimulation();
+  if (target.matches('[data-advance-select]')) {
+    const id = target.dataset.advanceSelect;
+    state.selectedAdvances = target.checked ? [...new Set([...state.selectedAdvances, id])] : state.selectedAdvances.filter((item) => item !== id);
+    render();
+    return;
+  }
+  if (target.matches('[data-advance-select-all]')) {
+    state.selectedAdvances = target.checked ? [...app.querySelectorAll('[data-advance-select]')].map((item) => item.dataset.advanceSelect) : [];
+    render();
+    return;
+  }
   if (target.matches('[data-filter="cashbook"]')) {
     state.selectedCashbookId = target.value;
+    state.selectedAdvances = [];
     state.category = '';
     state.kind = '';
     state.search = '';
@@ -565,6 +594,7 @@ async function handleChange(event) {
   if (target.matches('[data-filter="month"]')) {
     if (!target.value) return;
     state.month = target.value;
+    state.selectedAdvances = [];
     if (state.tab === 'logs-input' && state.profile?.role === 'developer') {
       try { state.inputLogs = await loadInputLogs(state.month); }
       catch (error) { state.error = message(error); }
@@ -660,6 +690,12 @@ async function handleSubmit(event) {
   }
   if (form.dataset.kind === 'transaction' && values.payment_source === 'advance' && values.kind !== 'debit') {
     notify('Dana talangan hanya dapat digunakan untuk uang keluar.', 'error'); return;
+  }
+  if (form.dataset.kind === 'batch-reimbursement') {
+    const rows = state.modal?.type === 'batch-reimbursement' ? state.modal.rows : [];
+    if (!rows.length || !values.payment_date || rows.some((item) => values.payment_date < item.transaction_date)) {
+      notify('Pilih tanggal reimbursement yang tidak lebih awal dari tanggal setiap transaksi.', 'error'); return;
+    }
   }
   if (form.dataset.kind === 'reimbursement') {
     const row = state.transactions.find((item) => item.id === form.dataset.id && item.is_advance);
@@ -762,9 +798,18 @@ async function handleSubmit(event) {
   state.busy = true;
   render();
   try {
-    if (form.dataset.kind === 'reimbursement') {
+    if (form.dataset.kind === 'batch-reimbursement') {
+      const selections = state.modal.rows.map((item) => ({ id: item.id, amount: item.balance }));
+      const payments = await reimburseAdvances(selections, values.payment_date);
+      state.reimbursements = [...payments, ...state.reimbursements];
+      state.selectedAdvances = [];
+      state.inputLogs = [];
+    } else if (form.dataset.kind === 'reimbursement') {
       const payment = await saveReimbursement({ transaction_id: form.dataset.id, payment_date: values.payment_date, amount: parseAmountInput(values.payment_amount) });
       state.reimbursements = [payment, ...state.reimbursements];
+      if (Number(state.modal.row.amount) - advancePaid(state.modal.row, state.reimbursements) <= 0) {
+        state.selectedAdvances = state.selectedAdvances.filter((id) => id !== state.modal.row.id);
+      }
       state.inputLogs = [];
     } else if (form.dataset.kind === 'opening') {
       const cashbook = await saveCashbook({
@@ -873,7 +918,7 @@ async function handleSubmit(event) {
     state.modal = null;
     state.busy = false;
     render();
-    notify(form.dataset.kind === 'reimbursement' ? 'Reimbursement berhasil dicatat.' : form.dataset.kind === 'cashbook' ? 'Buku kas baru berhasil dibuat.'
+    notify(form.dataset.kind === 'batch-reimbursement' ? 'Reimbursement transaksi terpilih berhasil dikonfirmasi.' : form.dataset.kind === 'reimbursement' ? 'Reimbursement berhasil dicatat.' : form.dataset.kind === 'cashbook' ? 'Buku kas baru berhasil dibuat.'
       : form.dataset.kind === 'cashbook-edit' ? 'Detail buku kas berhasil diperbarui.'
       : form.dataset.kind === 'opening' ? 'Saldo awal buku kas diperbarui.'
       : form.dataset.kind === 'contract' ? (form.dataset.id ? 'Nilai kontrak berhasil diperbarui.' : 'Kontrak berhasil disimpan.')
