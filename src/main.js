@@ -1,9 +1,10 @@
+import { advancePaid } from './advances.js';
 import {
-  deleteCashbook, deleteInvoice, deleteTransaction, isConfigured, loadCashbooks, loadCustomerContracts, loadInputLogs, loadInvoices, loadProfile,
-  loadTransactions, loadWorkspaceUsers, saveCashbook, saveCustomerContract, saveInvoice, saveTransaction,
+  deleteCashbook, deleteInvoice, deleteTransaction, deleteReimbursement, isConfigured, loadCashbooks, loadCustomerContracts, loadInputLogs, loadInvoices, loadProfile,
+  loadTransactions, loadReimbursements, loadWorkspaceUsers, saveReimbursement, saveCashbook, saveCustomerContract, saveInvoice, saveTransaction,
   setReceiptSentToOffice, setWorkspaceId, setWorkspaceUserRole, supabase,
 } from './db.js';
-import { formatAmountInput, parseAmountInput, statusForInvoice, today } from './helpers.js';
+import { esc, money, formatAmountInput, parseAmountInput, statusForInvoice, today } from './helpers.js';
 import { downloadCashflowCsv, downloadInvoiceCsv } from './csv-exports.js';
 import { renderApp } from './views.js';
 import './style.css';
@@ -12,7 +13,7 @@ const now = today();
 const state = {
   configured: isConfigured, session: null, profile: null, profileLoading: false,
   profileError: '', authMode: 'login', authMessage: '', authMessageType: 'info',
-  month: now.slice(0, 7), today: now, tab: 'dashboard', transactions: [], cashbooks: [], invoices: [], contracts: [],
+  month: now.slice(0, 7), today: now, tab: 'dashboard', transactions: [], reimbursements: [], cashbooks: [], invoices: [], contracts: [],
   selectedCashbookId: '', inputLogs: [], profiles: [], category: '', kind: '', search: '', invoiceStatus: '', invoicePaymentStatus: '',
   expandedInvoiceCustomer: null, invoicePeriod: '', invoiceRecapExpanded: false,
   incomeWeek: '', incomePlanPeriod: 'week',
@@ -23,13 +24,24 @@ let authGeneration = 0;
 
 function render() {
   app.innerHTML = renderApp(state);
+  updateAdvanceSimulation();
 }
 
 function notify(message, type = 'success') {
+  const form = app.querySelector('[data-form="modal"]');
+  const values = form ? [...new FormData(form).entries()] : null;
   state.toast = { message, type };
   render();
+  const restored = app.querySelector('[data-form="modal"]');
+  if (restored && values) {
+    for (const [name, value] of values) if (restored.elements[name]) restored.elements[name].value = value;
+    updateAdvanceSimulation();
+  }
   window.clearTimeout(notify.timer);
-  notify.timer = window.setTimeout(() => { state.toast = null; render(); }, 3500);
+  notify.timer = window.setTimeout(() => {
+    state.toast = null;
+    app.querySelector('.toast-stack')?.replaceChildren();
+  }, 3500);
 }
 
 function message(error) {
@@ -46,9 +58,10 @@ async function loadData({ withLogs = false, withUsers = false, withInvoices = fa
   state.error = '';
   render();
   try {
-    const [cashbooks, transactions, logs, profiles, invoices, contracts] = await Promise.all([
+    const [cashbooks, transactions, reimbursements, logs, profiles, invoices, contracts] = await Promise.all([
       loadCashbooks(),
       loadTransactions(),
+      loadReimbursements(),
       withLogs && state.profile.role === 'developer' ? loadInputLogs(state.month) : Promise.resolve(null),
       withUsers && state.profile.role === 'developer' ? loadWorkspaceUsers() : Promise.resolve(null),
       withInvoices ? loadInvoices() : Promise.resolve(null),
@@ -60,6 +73,7 @@ async function loadData({ withLogs = false, withUsers = false, withInvoices = fa
       state.selectedCashbookId = cashbooks[0]?.id || '';
     }
     state.transactions = transactions;
+    state.reimbursements = reimbursements;
     if (logs) state.inputLogs = logs;
     if (profiles) state.profiles = profiles;
     if (invoices) state.invoices = invoices;
@@ -83,6 +97,7 @@ async function activateSession(session) {
   state.inputLogs = [];
   state.profiles = [];
   state.transactions = [];
+  state.reimbursements = [];
   state.cashbooks = [];
   state.selectedCashbookId = '';
   state.invoices = [];
@@ -151,13 +166,18 @@ function contractRemaining(contract) {
 
 function cashflowExportRows() {
   const term = state.search.trim().toLocaleLowerCase('id-ID');
-  return state.transactions.filter((row) => row.transaction_date?.slice(0, 7) === state.month
-    && row.account_id === state.selectedCashbookId
+  const matches = (row) => row.account_id === state.selectedCashbookId
     && (!state.category || row.category === state.category)
     && (!state.kind || row.kind === state.kind)
-    && (!term || `${row.category || ''} ${row.requester || ''} ${row.description || ''}`.toLocaleLowerCase('id-ID').includes(term)))
-    .sort((a, b) => (a.transaction_date || '').localeCompare(b.transaction_date || '')
-      || (a.created_at || '').localeCompare(b.created_at || ''));
+    && (!term || `${row.category || ''} ${row.requester || ''} ${row.description || ''}`.toLocaleLowerCase('id-ID').includes(term));
+  const originals = state.transactions.filter((row) => row.transaction_date?.slice(0, 7) === state.month && matches(row));
+  const payments = state.reimbursements.filter((p) => p.payment_date?.slice(0, 7) === state.month).flatMap((payment) => {
+    const row = state.transactions.find((item) => item.id === payment.transaction_id);
+    return row && matches(row) ? [{ ...row, transaction_date: payment.payment_date, amount: payment.amount,
+      created_at: payment.created_at, is_advance: false, is_reimbursement: true }] : [];
+  });
+  return [...originals, ...payments].sort((a, b) => (a.transaction_date || '').localeCompare(b.transaction_date || '')
+    || (a.created_at || '').localeCompare(b.created_at || ''));
 }
 
 function invoiceExportRows() {
@@ -393,6 +413,22 @@ async function handleClick(event) {
     } catch (error) { notify(message(error), 'error'); }
     return;
   }
+  if (act === 'reimburse') {
+    const row = state.transactions.find((item) => item.id === button.dataset.id && item.is_advance);
+    if (row) { state.modal = { type: 'reimbursement', row }; render(); }
+    return;
+  }
+  if (act === 'delete-reimbursement') {
+    const payment = state.reimbursements.find((item) => item.id === button.dataset.id);
+    if (!payment || !window.confirm('Hapus catatan reimbursement ini? Sisa talangan dan saldo buku kas akan disesuaikan.')) return;
+    try {
+      await deleteReimbursement(payment.id);
+      state.reimbursements = state.reimbursements.filter((item) => item.id !== payment.id);
+      state.inputLogs = [];
+      notify('Reimbursement dihapus.');
+    } catch (error) { notify(message(error), 'error'); }
+    return;
+  }
   if (act === 'edit') {
     const row = state.transactions.find((item) => item.id === button.dataset.id);
     if (row) openTransaction(row);
@@ -400,6 +436,7 @@ async function handleClick(event) {
   }
   if (act === 'delete') {
     const row = state.transactions.find((item) => item.id === button.dataset.id);
+    if (row && state.reimbursements.some((payment) => payment.transaction_id === row.id)) { notify('Hapus semua reimbursement terkait sebelum menghapus transaksi.', 'error'); return; }
     if (!row || !window.confirm(`Hapus transaksi ${row.category} sebesar Rp ${Number(row.amount).toLocaleString('id-ID')}?`)) return;
     try {
       await deleteTransaction(row.id);
@@ -459,6 +496,22 @@ async function handleClick(event) {
   }
 }
 
+function updateAdvanceSimulation() {
+  const form = app.querySelector('[data-kind="transaction"]');
+  const preview = form?.querySelector('[data-advance-simulation]');
+  if (!preview) return;
+  const category = form.elements.category.value.trim() || 'kategori';
+  const amount = parseAmountInput(form.elements.amount.value);
+  const advance = form.elements.payment_source.value === 'advance' && form.elements.kind.value === 'debit';
+  const row = state.transactions.find((item) => item.id === form.dataset.id);
+  const paid = row ? advancePaid(row, state.reimbursements) : 0;
+  preview.innerHTML = form.elements.payment_source.value === 'advance' && form.elements.kind.value !== 'debit'
+    ? '<strong>Simulasi pencatatan</strong><p>Dana talangan hanya tersedia untuk uang keluar.</p>'
+    : advance
+    ? `<strong>Simulasi pencatatan</strong><p>Biaya ${esc(category)}: ${money(amount)} - Dana talangan belum diganti: ${money(Math.max(amount - paid, 0))} - Saldo perusahaan saat transaksi: tidak berkurang.</p><p>Contoh: jika reimbursement ${money(Math.floor(Math.max(amount - paid, 0) / 2))}, sisa talangan menjadi ${money(Math.ceil(Math.max(amount - paid, 0) / 2))}. Biaya ${esc(category)} tetap ${money(amount)}.</p>`
+    : '<strong>Simulasi pencatatan</strong><p>Transaksi memakai uang perusahaan. Dana talangan tidak bertambah.</p>';
+}
+
 function handleInput(event) {
   const target = event.target;
   if (target.matches('[data-money-input]')) {
@@ -477,8 +530,10 @@ function handleInput(event) {
       return target.value.length;
     };
     target.setSelectionRange(caretForDigits(digitsBeforeStart), caretForDigits(digitsBeforeEnd));
+    updateAdvanceSimulation();
     return;
   }
+  if (target.form?.dataset.kind === 'transaction') updateAdvanceSimulation();
   if (target.matches('[data-filter="search"]')) {
     state.search = target.value;
     if (state.tab === 'tagihan') state.invoiceRecapExpanded = true;
@@ -492,6 +547,7 @@ function handleInput(event) {
 
 async function handleChange(event) {
   const target = event.target;
+  if (target.form?.dataset.kind === 'transaction') updateAdvanceSimulation();
   if (target.matches('[data-filter="cashbook"]')) {
     state.selectedCashbookId = target.value;
     state.category = '';
@@ -602,6 +658,17 @@ async function handleSubmit(event) {
     notify('Pilih buku kas yang valid.', 'error');
     return;
   }
+  if (form.dataset.kind === 'transaction' && values.payment_source === 'advance' && values.kind !== 'debit') {
+    notify('Dana talangan hanya dapat digunakan untuk uang keluar.', 'error'); return;
+  }
+  if (form.dataset.kind === 'reimbursement') {
+    const row = state.transactions.find((item) => item.id === form.dataset.id && item.is_advance);
+    const remaining = row ? Number(row.amount) - advancePaid(row, state.reimbursements) : 0;
+    const payment = parseAmountInput(values.payment_amount);
+    if (!row || payment < 1 || payment > remaining || !values.payment_date || values.payment_date < row.transaction_date) {
+      notify('Periksa tanggal dan nominal reimbursement: nominal harus lebih dari 0 dan tidak melebihi sisa talangan.', 'error'); return;
+    }
+  }
   if (['cashbook', 'cashbook-edit'].includes(form.dataset.kind)) {
     const name = String(values.name || '').trim();
     if (!name) { notify('Nama buku kas wajib diisi.', 'error'); return; }
@@ -695,7 +762,11 @@ async function handleSubmit(event) {
   state.busy = true;
   render();
   try {
-    if (form.dataset.kind === 'opening') {
+    if (form.dataset.kind === 'reimbursement') {
+      const payment = await saveReimbursement({ transaction_id: form.dataset.id, payment_date: values.payment_date, amount: parseAmountInput(values.payment_amount) });
+      state.reimbursements = [payment, ...state.reimbursements];
+      state.inputLogs = [];
+    } else if (form.dataset.kind === 'opening') {
       const cashbook = await saveCashbook({
         opening_balance: parseAmountInput(values.opening_balance),
         opening_balance_date: values.opening_balance_date,
@@ -793,6 +864,7 @@ async function handleSubmit(event) {
         requester: values.requester.trim(),
         description: values.description.trim(),
         amount: parseAmountInput(values.amount),
+        is_advance: values.payment_source === 'advance',
       }, form.dataset.id || null);
       state.transactions = [row, ...state.transactions.filter((item) => item.id !== row.id)]
         .sort((a, b) => (b.transaction_date || '').localeCompare(a.transaction_date || ''));
@@ -801,7 +873,7 @@ async function handleSubmit(event) {
     state.modal = null;
     state.busy = false;
     render();
-    notify(form.dataset.kind === 'cashbook' ? 'Buku kas baru berhasil dibuat.'
+    notify(form.dataset.kind === 'reimbursement' ? 'Reimbursement berhasil dicatat.' : form.dataset.kind === 'cashbook' ? 'Buku kas baru berhasil dibuat.'
       : form.dataset.kind === 'cashbook-edit' ? 'Detail buku kas berhasil diperbarui.'
       : form.dataset.kind === 'opening' ? 'Saldo awal buku kas diperbarui.'
       : form.dataset.kind === 'contract' ? (form.dataset.id ? 'Nilai kontrak berhasil diperbarui.' : 'Kontrak berhasil disimpan.')
@@ -814,6 +886,11 @@ async function handleSubmit(event) {
     state.busy = false;
     render();
     notify(message(error), 'error');
+    const restored = app.querySelector('[data-form="modal"]');
+    if (restored) {
+      for (const [name, value] of Object.entries(values)) if (restored.elements[name]) restored.elements[name].value = value;
+      updateAdvanceSimulation();
+    }
   }
 }
 

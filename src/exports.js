@@ -163,33 +163,35 @@ export async function downloadCashflowExcel(rows, cashbook, month, monthLabel) {
   sheet.views = [{ state: 'frozen', ySplit: 7, topLeftCell: 'A8', showGridLines: false, zoomScale: 85 }];
   sheet.columns = [
     { width: 16 }, { width: 17 }, { width: 20 }, { width: 24 }, { width: 42 },
-    { width: 22 }, { width: 24 }, { width: 19 }, { width: 19 }, { width: 19 }, { width: 23 },
+    { width: 22 }, { width: 24 }, { width: 19 }, { width: 19 }, { width: 19 }, { width: 23 }, { width: 25 }, { width: 20 },
   ];
-  styleTitle(sheet, 'REKAPITULASI CASHFLOW', 'PT Swatama Karya Gemilang - Data mengikuti filter aktif saat diekspor.', 11);
+  styleTitle(sheet, 'REKAPITULASI CASHFLOW', 'PT Swatama Karya Gemilang - Data mengikuti filter aktif saat diekspor.', 13);
   styleMetadata(sheet, 3, [
     [1, 'Periode', 2, monthLabel], [4, 'Buku kas', 5, cashbook?.name || 'Semua buku kas'], [7, 'Bank / rekening', 8, cashbook?.bank_name || '—'],
   ]);
   const income = rows.filter((row) => row.kind === 'credit').reduce((sum, row) => sum + asNumber(row.amount), 0);
-  const expense = rows.filter((row) => row.kind === 'debit').reduce((sum, row) => sum + asNumber(row.amount), 0);
+  const expense = rows.filter((row) => row.kind === 'debit' && !row.is_advance).reduce((sum, row) => sum + asNumber(row.amount), 0);
   styleSummary(sheet, 5, [
     { column: 1, label: 'TOTAL UANG MASUK', value: income, tone: 'income' },
     { column: 3, label: 'TOTAL UANG KELUAR', value: expense, tone: 'expense' },
     { column: 5, label: 'ARUS BERSIH', value: income - expense, tone: income === expense ? 'blue' : income > expense ? 'income' : 'expense' },
     { column: 8, label: 'JUMLAH TRANSAKSI', value: rows.length, tone: 'count' },
   ]);
-  const headers = ['Tanggal', 'Jenis arus', 'Kategori', 'Pengaju / sumber', 'Keterangan', 'Buku kas', 'Bank / rekening', 'Uang masuk', 'Uang keluar', 'Arus bersih', 'Bukti ke office'];
+  const headers = ['Tanggal', 'Jenis arus', 'Kategori', 'Pengaju / sumber', 'Keterangan', 'Buku kas', 'Bank / rekening', 'Uang masuk', 'Uang keluar', 'Arus bersih', 'Bukti ke office', 'Sumber / jenis pembayaran', 'Biaya kategori'];
   const headerRow = 7;
   const head = sheet.getRow(headerRow);
   headers.forEach((label, index) => { head.getCell(index + 1).value = label; });
   rows.forEach((row) => {
     const amount = asNumber(row.amount);
     const incoming = row.kind === 'credit' ? amount : null;
-    const outgoing = row.kind === 'debit' ? amount : null;
-    const net = row.kind === 'credit' ? amount : -amount;
+    const outgoing = row.kind === 'debit' && !row.is_advance ? amount : null;
+    const net = row.is_advance ? 0 : row.kind === 'credit' ? amount : -amount;
     sheet.addRow([
       dateForExcel(row.transaction_date), row.kind === 'credit' ? 'Uang masuk' : 'Uang keluar', row.category || '',
       row.requester || '', row.description || '', cashbook?.name || '', cashbook?.bank_name || '', incoming, outgoing, net,
-      row.receipt_sent_to_office ? 'Sudah dikirim' : 'Belum dikirim',
+      row.is_reimbursement ? '-' : row.receipt_sent_to_office ? 'Sudah dikirim' : 'Belum dikirim',
+      row.is_reimbursement ? 'Reimbursement' : row.is_advance ? 'Dana talangan' : 'Perusahaan',
+      row.kind === 'debit' && !row.is_reimbursement ? amount : null,
     ]);
   });
   const lastRow = headerRow + rows.length;
@@ -199,7 +201,7 @@ export async function downloadCashflowExcel(rows, cashbook, month, monthLabel) {
   for (let rowNumber = headerRow + 1; rowNumber <= lastRow; rowNumber += 1) {
     const row = sheet.getRow(rowNumber);
     row.getCell(1).numFmt = 'dd/mm/yyyy';
-    [8, 9, 10].forEach((column) => { row.getCell(column).numFmt = amountFormat; row.getCell(column).alignment = { horizontal: 'right', vertical: 'middle' }; });
+    [8, 9, 10, 13].forEach((column) => { row.getCell(column).numFmt = amountFormat; row.getCell(column).alignment = { horizontal: 'right', vertical: 'middle' }; });
     const isIncome = row.getCell(2).value === 'Uang masuk';
     const flowCell = row.getCell(2);
     flowCell.font = { name: 'Aptos', size: 10, bold: true, color: { argb: isIncome ? palette.greenText : palette.redText } };

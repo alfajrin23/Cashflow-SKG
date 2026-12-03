@@ -61,3 +61,11 @@ Nama dan detail buku kas dapat diedit dari halaman Cashflow. Buku kas hanya dapa
 Material; Upah / Kasbon Tukang; Upah Staff Pelaksana; Upah Tim Spesialis; Alat; Operasional; Giro; Subcont; Listrik; Lain-Lain; Fee; Kk; Pajak; Atk; Aset; Cost Subcont; Cost Listrik; Cost Lain Lain. Pengguna juga dapat mengetik kategori baru saat mencatat transaksi.
 
 Arus **uang masuk/keluar** dipilih terpisah dari kategori agar daftar kategori mengikuti referensi.
+
+## Dana talangan dan reimbursement
+
+Setelah migrasi rekening dan kategori, jalankan `supabase/migrations/20261203_cashflow_advances.sql` melalui Supabase SQL Editor sebelum menggunakan versi aplikasi ini. Migrasi ini menambahkan penanda dana talangan dan riwayat reimbursement; transaksi lama tetap memakai sumber uang perusahaan.
+
+Pada transaksi uang keluar, pilih **Dana talangan pribadi** sebagai sumber pembayaran. Simulasi menunjukkan biaya kategori dan sisa talangan sebelum penyimpanan. Biaya tetap masuk kategori asli pada tanggal transaksi; saldo buku kas baru berkurang saat reimbursement dicatat. Ringkasan dana talangan menunjukkan sisa sampai akhir bulan yang dipilih, termasuk talangan dari bulan sebelumnya. Riwayat reimbursement mendukung pembayaran sebagian dan penghapusan catatan yang keliru. Reimbursement menggunakan buku kas transaksi asal dan tidak menambah biaya kategori. Untuk menghapus transaksi yang sudah memiliki reimbursement, hapus catatan reimbursement terlebih dahulu.
+
+Ekspor CSV dan Excel mencantumkan sumber pembayaran, biaya kategori, dan reimbursement secara terpisah. Kolom uang keluar dan arus bersih mencerminkan pembayaran dari perusahaan; biaya yang ditalangi tercantum di kolom biaya kategori.

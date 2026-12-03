@@ -1,3 +1,4 @@
+import { advancePaid, advanceOutstanding, cashTotals } from './advances.js';
 import { CASH_CATEGORIES, esc, formatAmountInput, formatDate, icon, inMonth, money, monthName, number, statusForInvoice } from './helpers.js';
 
 const button = (label, action, kind = 'primary', glyph = 'plus') =>
@@ -43,7 +44,7 @@ function cashbookName(state, accountId) {
 function tableRows(rows, state, actionButtons = true) {
   return rows.map((row) => `<tr><td>${formatDate(row.transaction_date)}</td>
     <td><span class="tag">${esc(cashbookName(state, row.account_id))}</span></td>
-    <td><span class="tag">${esc(row.category)}</span></td><td>${esc(row.requester || '—')}</td>
+    <td><span class="tag">${esc(row.category)}</span>${row.is_advance ? '<br><small>Dana talangan</small>' : ''}</td><td>${esc(row.requester || '—')}</td>
     <td class="description-cell">${esc(row.description || '—')}</td>
     <td><span class="flow-pill ${row.kind === 'credit' ? 'income' : 'expense'}">${row.kind === 'credit' ? 'Masuk' : 'Keluar'}</span></td>
     <td class="numeric ${row.kind === 'credit' ? 'credit' : 'debit'}">${row.kind === 'credit' ? '+' : '−'} ${money(row.amount)}</td>
@@ -57,19 +58,18 @@ function transactionTable(rows, state, emptyText = 'Belum ada transaksi pada per
     : `<div class="empty-state"><div class="empty-icon">${icon('wallet', 26)}</div><h3>Belum ada transaksi</h3><p>${esc(emptyText)}</p><button class="button primary" type="button" data-act="new-transaction">${icon('plus', 17)}<span>Tambah transaksi</span></button></div>`;
 }
 
-function totals(rows) {
-  const income = rows.filter((row) => row.kind === 'credit').reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  const expense = rows.filter((row) => row.kind === 'debit').reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  return { income, expense, net: income - expense };
-}
+function totals(rows, reimbursements = []) { return cashTotals(rows, reimbursements); }
 
 function balanceAt(data, date, accountId = null) {
   return data.cashbooks.filter((book) => !accountId || book.id === accountId)
-    .reduce((total, book) => total + Number(book.opening_balance || 0) + data.transactions
-      .filter((row) => row.account_id === book.id
-        && (!book.opening_balance_date || row.transaction_date >= book.opening_balance_date)
-        && row.transaction_date <= date)
-      .reduce((sum, row) => sum + (row.kind === 'credit' ? 1 : -1) * Number(row.amount || 0), 0), 0);
+    .reduce((total, book) => {
+      const rows = data.transactions.filter((row) => row.account_id === book.id
+        && (!book.opening_balance_date || row.transaction_date >= book.opening_balance_date) && row.transaction_date <= date);
+      const ids = new Set(data.transactions.filter((row) => row.account_id === book.id).map((row) => row.id));
+      const payments = data.reimbursements.filter((p) => ids.has(p.transaction_id) && p.payment_date <= date
+        && (!book.opening_balance_date || p.payment_date >= book.opening_balance_date));
+      return total + Number(book.opening_balance || 0) + totals(rows, payments).net;
+    }, 0);
 }
 
 function monthEnd(month) {
@@ -77,12 +77,12 @@ function monthEnd(month) {
   return `${year}-${String(number).padStart(2, '0')}-${String(new Date(year, number, 0).getDate()).padStart(2, '0')}`;
 }
 
-function trendChart(transactions, selectedMonth) {
+function trendChart(transactions, selectedMonth, reimbursements) {
   const [year, month] = selectedMonth.split('-').map(Number);
   const months = Array.from({ length: 6 }, (_, index) => {
     const date = new Date(year, month - 5 + index, 1);
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    return { key, label: new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(date), ...totals(transactions.filter((row) => inMonth(row.transaction_date, key))) };
+    return { key, label: new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(date), ...totals(transactions.filter((row) => inMonth(row.transaction_date, key)), reimbursements.filter((row) => inMonth(row.payment_date, key))) };
   });
   const ceiling = Math.max(1, ...months.flatMap((item) => [item.income, item.expense]));
   const chartBars = months.map((item) => {
@@ -119,12 +119,12 @@ function categoryBreakdown(rows, { allKinds = false } = {}) {
 
 function dashboard(state) {
   const rows = state.transactions.filter((row) => inMonth(row.transaction_date, state.month));
-  const sums = totals(rows);
+  const sums = totals(rows, state.reimbursements.filter((p) => inMonth(p.payment_date, state.month)));
   const endBalance = balanceAt(state, monthEnd(state.month));
   const recent = [...rows].sort((a, b) => (b.transaction_date || '').localeCompare(a.transaction_date || '')).slice(0, 6);
   return `${periodHead(state.month, 'Ringkasan kas', 'Posisi saldo, pemasukan, dan pengeluaran perusahaan dalam satu pandangan.', button('Catat transaksi', 'new-transaction'))}
-    <div class="metric-grid">${card('Saldo akhir periode', money(endBalance), 'wallet', 'green', `Saldo per ${formatDate(monthEnd(state.month))}`)}${card('Uang masuk', money(sums.income), 'arrow', 'blue', `${number(rows.filter((row) => row.kind === 'credit').length)} transaksi`)}${card('Uang keluar', money(sums.expense), 'arrow', 'orange', `${number(rows.filter((row) => row.kind === 'debit').length)} transaksi`)}${card('Arus bersih', money(sums.net), 'chart', sums.net < 0 ? 'red' : 'violet', 'Pemasukan dikurangi pengeluaran')}</div>
-    <section class="focus-grid"><article class="panel"> ${panelTitle('TREN ENAM BULAN', 'Uang masuk & keluar', 'Perbandingan arus kas per bulan.')}${trendChart(state.transactions, state.month)}</article>
+    <div class="metric-grid">${card('Saldo akhir periode', money(endBalance), 'wallet', 'green', `Saldo per ${formatDate(monthEnd(state.month))}`)}${card('Uang masuk', money(sums.income), 'arrow', 'blue', `${number(rows.filter((row) => row.kind === 'credit').length)} transaksi`)}${card('Uang keluar', money(sums.expense), 'arrow', 'orange', 'Pengeluaran perusahaan termasuk reimbursement')}${card('Arus bersih', money(sums.net), 'chart', sums.net < 0 ? 'red' : 'violet', 'Pemasukan dikurangi pengeluaran')}${card('Dana talangan belum diganti', money(advanceOutstanding(state.transactions, state.reimbursements, monthEnd(state.month))), 'wallet', 'orange', `Sisa per ${formatDate(monthEnd(state.month))}`)}</div>
+    <section class="focus-grid"><article class="panel"> ${panelTitle('TREN ENAM BULAN', 'Uang masuk & keluar', 'Perbandingan arus kas per bulan.')}${trendChart(state.transactions, state.month, state.reimbursements)}</article>
       <article class="panel"> ${panelTitle('PENGELUARAN', 'Kategori terbesar', `Rincian biaya pada ${monthName(state.month)}.`)}<div class="category-breakdown">${categoryBreakdown(rows)}</div></article></section>
     <section class="panel">${panelTitle('AKTIVITAS TERBARU', 'Transaksi bulan ini', `Menampilkan ${recent.length} dari ${number(rows.length)} transaksi.`)}
       ${recent.length ? `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Buku kas</th><th>Kategori</th><th>Pengaju</th><th>Keterangan</th><th>Arus</th><th class="numeric">Nominal</th><th>Bukti ke office</th></tr></thead><tbody>${tableRows(recent, state, false)}</tbody></table></div>` : '<div class="quiet-empty">Belum ada transaksi pada periode ini.</div>'}
@@ -137,7 +137,8 @@ function cashflow(state) {
   const bookTransactions = state.transactions.filter((row) => row.account_id === state.selectedCashbookId);
   const rows = filteredTransactions(state, state.category, state.kind);
   const monthRows = bookTransactions.filter((row) => inMonth(row.transaction_date, state.month));
-  const sums = totals(monthRows);
+  const bookIds = new Set(bookTransactions.map((row) => row.id));
+  const sums = totals(monthRows, state.reimbursements.filter((p) => bookIds.has(p.transaction_id) && inMonth(p.payment_date, state.month)));
   const categoryEntries = categoryTotals(monthRows, { allKinds: true });
   const currentBalance = balanceAt(state, '9999-12-31', state.selectedCashbookId);
   const categories = [...new Set([...CASH_CATEGORIES, ...bookTransactions.map((row) => row.category).filter(Boolean)])];
@@ -152,13 +153,15 @@ function cashflow(state) {
   return `${periodHead(state.month, 'Buku kas', 'Catat dan telusuri arus kas secara terpisah untuk setiap rekening.', `${cashbookSelector}${button('Tambah rekening', 'new-cashbook', 'secondary')}${button('Tambah transaksi', 'new-transaction')}`)}
     <section class="opening-card"><div><p class="eyebrow">${esc(cashbook?.name || 'BUKU KAS')}</p><h2>${money(cashbook?.opening_balance || 0)}</h2><p>Saldo awal per ${formatDate(cashbook?.opening_balance_date)}${cashbook?.bank_name ? ` · ${esc(cashbook.bank_name)}` : ''}${cashbook?.account_number ? ` · No. ${esc(cashbook.account_number)}` : ''}</p></div>${cashbookActions}</section>
     <div class="summary-grid"><div class="summary-item"><span>Saldo berjalan</span><strong>${money(currentBalance)}</strong></div><div class="summary-item"><span>Uang masuk bulan ini</span><strong class="credit">${money(sums.income)}</strong></div><div class="summary-item"><span>Uang keluar bulan ini</span><strong class="debit">${money(sums.expense)}</strong></div><div class="summary-item"><span>Arus bersih bulan ini</span><strong>${money(sums.net)}</strong></div></div>
-    <section class="panel category-recap-panel"><div class="category-recap-heading"><div><p class="eyebrow category-recap-eyebrow">KATEGORI</p><h2>Ringkasan berdasarkan kategori</h2><p>Uang masuk dan keluar per kategori · ${esc(monthName(state.month))}</p></div><button class="icon-button category-recap-filter ${state.category || state.kind ? 'is-active' : ''}" type="button" data-act="clear-category-recap" aria-label="Hapus filter kategori" title="Hapus filter kategori">${icon('filter', 17)}</button></div>
+    <section class="panel category-recap-panel"><div class="category-recap-heading"><div><p class="eyebrow category-recap-eyebrow">KATEGORI</p><h2>Ringkasan berdasarkan kategori</h2><p>Biaya kategori mencakup talangan; total uang keluar mencatat pembayaran perusahaan · ${esc(monthName(state.month))}</p></div><button class="icon-button category-recap-filter ${state.category || state.kind ? 'is-active' : ''}" type="button" data-act="clear-category-recap" aria-label="Hapus filter kategori" title="Hapus filter kategori">${icon('filter', 17)}</button></div>
       <div class="category-recap-grid">
-        <button class="category-recap-total expense ${expenseActive ? 'is-active' : ''}" type="button" data-act="category-recap-filter" data-category="" data-kind="debit" aria-pressed="${expenseActive}"><span>TOTAL UANG KELUAR</span><strong>${money(sums.expense)}</strong><small>${number(monthRows.filter((row) => row.kind === 'debit').length)} transaksi pada periode ini</small></button>
+        <button class="category-recap-total expense ${expenseActive ? 'is-active' : ''}" type="button" data-act="category-recap-filter" data-category="" data-kind="debit" aria-pressed="${expenseActive}"><span>TOTAL UANG KELUAR</span><strong>${money(sums.expense)}</strong><small>Pengeluaran perusahaan termasuk reimbursement</small></button>
         <button class="category-recap-total income ${incomeActive ? 'is-active' : ''}" type="button" data-act="category-recap-filter" data-category="" data-kind="credit" aria-pressed="${incomeActive}"><span>TOTAL UANG MASUK</span><strong>${money(sums.income)}</strong><small>${number(monthRows.filter((row) => row.kind === 'credit').length)} transaksi pada periode ini</small></button>
+        <div class="category-recap-total advance"><span>DANA TALANGAN BELUM DIGANTI</span><strong>${money(advanceOutstanding(state.transactions, state.reimbursements, monthEnd(state.month), state.selectedCashbookId))}</strong><small>Sisa sampai akhir periode ini</small></div>
         ${categoryCards || '<div class="category-recap-empty">Belum ada transaksi berkategori pada periode ini.</div>'}
       </div>
     </section>
+    ${advancePanel(state, bookTransactions)}
     <section class="panel" id="cashflow-transactions"> ${panelTitle('BUKU KAS', 'Daftar transaksi', `${number(rows.length)} transaksi sesuai filter.`)}
       <div class="toolbar"><label class="search-field">${icon('search', 17)}<input data-filter="search" value="${esc(state.search)}" placeholder="Cari pengaju atau keterangan"></label>
         <select class="select-compact" data-filter="category"><option value="">Semua kategori</option>${categories.map((item) => `<option value="${esc(item)}" ${item === state.category ? 'selected' : ''}>${esc(item)}</option>`).join('')}</select>
@@ -166,6 +169,21 @@ function cashflow(state) {
         <button class="button secondary" type="button" data-act="export-excel" title="Unduh Excel dengan format dan warna">${icon('download', 16)}<span>Export Excel</span></button><button class="button secondary" type="button" data-act="export">${icon('download', 16)}<span>Export CSV</span></button>
       </div>${transactionTable(rows, state)}
     </section>`;
+}
+
+function advancePanel(state, transactions) {
+  const end = monthEnd(state.month);
+  const advances = transactions.filter((row) => row.is_advance && row.transaction_date <= end);
+  const items = advances.map((row) => {
+    const paid = advancePaid(row, state.reimbursements, end);
+    const remaining = Number(row.amount) - paid;
+    const realRemaining = Number(row.amount) - advancePaid(row, state.reimbursements);
+    const history = state.reimbursements.filter((p) => p.transaction_id === row.id && p.payment_date <= end)
+      .sort((a, b) => b.payment_date.localeCompare(a.payment_date))
+      .map((p) => `<li>${formatDate(p.payment_date)} - ${money(p.amount)} <button type="button" class="text-button" data-act="delete-reimbursement" data-id="${esc(p.id)}">Hapus</button></li>`).join('');
+    return `<div class="advance-item"><div><strong>${esc(row.category)} - ${money(row.amount)}</strong><p>${formatDate(row.transaction_date)} - ${esc(row.requester || 'Pengaju tidak diisi')} - Sisa ${money(remaining)}</p>${history ? `<ul>${history}</ul>` : ''}</div>${realRemaining > 0 ? `<button type="button" class="button secondary" data-act="reimburse" data-id="${esc(row.id)}">Catat reimbursement</button>` : remaining > 0 ? '<span class="tag">Dibayar pada periode berikutnya</span>' : '<span class="tag">Lunas</span>'}</div>`;
+  }).join('');
+  return `<section class="panel advance-panel">${panelTitle('DANA TALANGAN', 'Riwayat dan reimbursement', 'Sisa dan riwayat sampai akhir periode yang dipilih. Reimbursement mengurangi saldo buku kas tanpa menambah biaya kategori.') }${items || '<div class="quiet-empty">Belum ada transaksi dana talangan sampai periode ini.</div>'}</section>`;
 }
 
 function calendarWeekRanges(month) {
@@ -368,6 +386,8 @@ function accountAccess(state) {
 function modal(state) {
   if (!state.modal) return '';
   const { type, row = {} } = state.modal;
+  const reimbursement = type === 'reimbursement';
+  const outstanding = reimbursement ? Number(row.amount) - advancePaid(row, state.reimbursements) : 0;
   const opening = type === 'opening';
   const cashbook = ['cashbook', 'cashbook-edit'].includes(type);
   const cashbookEdit = type === 'cashbook-edit';
@@ -391,7 +411,9 @@ function modal(state) {
     ...CASH_CATEGORIES,
     ...state.transactions.map((item) => item.category).filter(Boolean),
   ])].map((category) => `<option value="${esc(category)}"></option>`).join('');
-  const body = opening
+  const body = reimbursement
+    ? `<div class="notice"><span>${esc(row.category)} ? ${esc(row.requester || 'Pengaju tidak diisi')} - Sisa ${money(outstanding)}</span></div><div class="form-grid"><label class="field"><span>Nominal reimbursement</span><input name="payment_amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(outstanding))}"></label><label class="field"><span>Tanggal pembayaran</span><input name="payment_date" type="date" required min="${esc(row.transaction_date)}" value="${esc(state.today < row.transaction_date ? row.transaction_date : state.today)}"></label></div><p class="form-hint">Pembayaran mengurangi saldo buku kas dan sisa talangan, tanpa menambah biaya kategori.</p>`
+    : opening
     ? `<div class="form-grid"><label class="field"><span>Nominal saldo awal</span><input name="opening_balance" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.opening_balance ?? 0))}"></label><label class="field"><span>Saldo per tanggal</span><input name="opening_balance_date" type="date" required value="${esc(row.opening_balance_date || state.today)}"></label></div><p class="form-hint">Saldo awal menjadi dasar perhitungan saldo berjalan.</p>`
     : cashbook
       ? cashbookEdit
@@ -409,9 +431,9 @@ function modal(state) {
         ? `<div class="notice"><span>${esc(row.customer)} · Invoice ${esc(row.invoice_number)} · Sisa tagihan ${money(Math.max(Number(row.amount || 0) - Number(row.paid_amount || 0), 0))}</span></div><div class="form-grid"><label class="field"><span>Nominal pembayaran</span><input name="payment_amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(Math.max(Number(row.amount || 0) - Number(row.paid_amount || 0), 0)))}"></label><label class="field"><span>Tanggal pembayaran</span><input name="paid_date" type="date" required value="${esc(state.today)}"></label></div>`
         : customerPayment
           ? `<div class="notice"><span>Pilih invoice milik ${esc(row.customer)} yang menerima pembayaran.</span></div><div class="form-grid"><label class="field field-wide"><span>Invoice</span><select name="invoice_id" data-customer-payment-invoice required>${customerPaymentOptions}</select></label><label class="field"><span>Nominal pembayaran</span><input name="payment_amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(Math.max(Number(firstCustomerInvoice?.amount || 0) - Number(firstCustomerInvoice?.paid_amount || 0), 0)))}"></label><label class="field"><span>Tanggal pembayaran</span><input name="paid_date" type="date" required value="${esc(state.today)}"></label></div>`
-        : `<div class="form-grid"><label class="field field-wide"><span>Buku kas / rekening</span><select name="account_id" required>${cashbookOptions}</select></label><label class="field"><span>Tanggal transaksi</span><input name="transaction_date" type="date" required value="${esc(row.transaction_date || state.today)}"></label><label class="field"><span>Jenis arus</span><select name="kind"><option value="debit" ${row.kind !== 'credit' ? 'selected' : ''}>Uang keluar</option><option value="credit" ${row.kind === 'credit' ? 'selected' : ''}>Uang masuk</option></select></label><label class="field"><span>Kategori (pilih atau ketik baru)</span><input name="category" list="cash-category-options" required maxlength="80" value="${esc(row.category || CASH_CATEGORIES[0])}" placeholder="Pilih atau ketik kategori"><datalist id="cash-category-options">${categoryOptions}</datalist></label><label class="field"><span>Nama pengajuan / sumber</span><input name="requester" value="${esc(row.requester || '')}" placeholder="Nama pemohon atau sumber dana"></label><label class="field field-wide"><span>Nominal</span><input name="amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.amount ?? ''))}"></label><label class="field field-wide"><span>Keterangan</span><textarea name="description" rows="3" placeholder="Tujuan transaksi atau detail sumber dana">${esc(row.description || '')}</textarea></label></div>`;
-  const title = opening ? 'Atur saldo awal' : cashbook ? cashbookEdit ? 'Edit buku kas' : 'Tambah buku kas / rekening' : contract ? (row.id ? 'Edit nilai kontrak' : 'Tambah kontrak') : contractPayment ? 'Catat pembayaran kontrak' : confirmInvoicePaid ? 'Konfirmasi pembayaran' : invoice ? 'Edit invoice customer' : invoicePayment ? 'Catat pembayaran invoice' : customerPayment ? 'Catat pembayaran customer' : row.id ? 'Edit transaksi kas' : 'Transaksi baru';
-  const kind = opening ? 'opening' : cashbook ? cashbookEdit ? 'cashbook-edit' : 'cashbook' : contract ? 'contract' : contractPayment ? 'contract-payment' : confirmInvoicePaid ? 'confirm-invoice-paid' : invoice ? 'invoice' : invoicePayment ? 'invoice-payment' : customerPayment ? 'customer-payment' : 'transaction';
+        : `<div class="form-grid"><label class="field field-wide"><span>Buku kas / rekening</span><select name="account_id" required>${cashbookOptions}</select></label><label class="field"><span>Tanggal transaksi</span><input name="transaction_date" type="date" required value="${esc(row.transaction_date || state.today)}"></label><label class="field"><span>Jenis arus</span><select name="kind"><option value="debit" ${row.kind !== 'credit' ? 'selected' : ''}>Uang keluar</option><option value="credit" ${row.kind === 'credit' ? 'selected' : ''}>Uang masuk</option></select></label><label class="field"><span>Kategori (pilih atau ketik baru)</span><input name="category" list="cash-category-options" required maxlength="80" value="${esc(row.category || CASH_CATEGORIES[0])}" placeholder="Pilih atau ketik kategori"><datalist id="cash-category-options">${categoryOptions}</datalist></label><label class="field"><span>Nama pengajuan / sumber</span><input name="requester" value="${esc(row.requester || '')}" placeholder="Nama pemohon atau sumber dana"></label><label class="field field-wide"><span>Nominal</span><input name="amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.amount ?? ''))}"></label><label class="field field-wide"><span>Sumber pembayaran</span><select name="payment_source"><option value="company" ${!row.is_advance ? 'selected' : ''}>Uang perusahaan</option><option value="advance" ${row.is_advance ? 'selected' : ''}>Dana talangan pribadi</option></select></label><div class="field-wide advance-simulation" data-advance-simulation aria-live="polite"></div><label class="field field-wide"><span>Keterangan</span><textarea name="description" rows="3" placeholder="Tujuan transaksi atau detail sumber dana">${esc(row.description || '')}</textarea></label></div>`;
+  const title = reimbursement ? 'Catat reimbursement' : opening ? 'Atur saldo awal' : cashbook ? cashbookEdit ? 'Edit buku kas' : 'Tambah buku kas / rekening' : contract ? (row.id ? 'Edit nilai kontrak' : 'Tambah kontrak') : contractPayment ? 'Catat pembayaran kontrak' : confirmInvoicePaid ? 'Konfirmasi pembayaran' : invoice ? 'Edit invoice customer' : invoicePayment ? 'Catat pembayaran invoice' : customerPayment ? 'Catat pembayaran customer' : row.id ? 'Edit transaksi kas' : 'Transaksi baru';
+  const kind = reimbursement ? 'reimbursement' : opening ? 'opening' : cashbook ? cashbookEdit ? 'cashbook-edit' : 'cashbook' : contract ? 'contract' : contractPayment ? 'contract-payment' : confirmInvoicePaid ? 'confirm-invoice-paid' : invoice ? 'invoice' : invoicePayment ? 'invoice-payment' : customerPayment ? 'customer-payment' : 'transaction';
   const submit = cashbook ? cashbookEdit ? 'Simpan perubahan' : 'Tambah buku kas' : contract ? (row.id ? 'Simpan perubahan' : 'Simpan kontrak') : confirmInvoicePaid ? 'Ya, sudah dibayar' : contractPayment || invoicePayment || customerPayment ? 'Catat pembayaran' : invoice ? 'Simpan perubahan' : 'Simpan';
   return `<div class="modal-backdrop" data-act="backdrop"><section class="modal-card" role="dialog" aria-modal="true"><header class="modal-heading"><div><p class="eyebrow">PT SWATAMA KARYA GEMILANG</p><h2>${title}</h2></div><button class="icon-button" type="button" data-act="close-modal" aria-label="Tutup">${icon('close', 18)}</button></header><form class="form-stack modal-form" data-form="modal" data-kind="${kind}" data-id="${esc(row.id || '')}" data-contract-id="${esc(contractPayment ? row.id : '')}">${body}<div class="modal-actions"><button class="button secondary" type="button" data-act="close-modal">${icon('close', 16)}<span>Batal</span></button><button class="button primary" type="submit" ${state.busy ? 'disabled' : ''}>${icon('save', 16)}<span>${submit}</span></button></div></form></section></div>`;
 }

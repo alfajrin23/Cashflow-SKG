@@ -16,13 +16,13 @@ function asNumber(value) {
 }
 
 export function downloadCashflowCsv(rows, cashbook, month) {
-  const header = ['Tanggal', 'Jenis arus', 'Kategori', 'Pengaju / sumber', 'Keterangan', 'Buku kas', 'Bank / rekening', 'Uang masuk', 'Uang keluar', 'Arus bersih', 'Bukti dikirim ke office'];
+  const header = ['Tanggal', 'Jenis arus', 'Kategori', 'Pengaju / sumber', 'Keterangan', 'Buku kas', 'Bank / rekening', 'Uang masuk', 'Uang keluar', 'Arus bersih', 'Bukti dikirim ke office', 'Sumber / jenis pembayaran', 'Biaya kategori'];
   const data = rows.map((row) => {
     const amount = asNumber(row.amount);
     const incoming = row.kind === 'credit' ? amount : '';
-    const outgoing = row.kind === 'debit' ? amount : '';
-    const net = row.kind === 'credit' ? amount : -amount;
-    return [row.transaction_date || '', row.kind === 'credit' ? 'Uang masuk' : 'Uang keluar', row.category || '', row.requester || '', row.description || '', cashbook?.name || '', cashbook?.bank_name || '', incoming, outgoing, net, row.receipt_sent_to_office ? 'Sudah dikirim' : 'Belum dikirim'];
+    const outgoing = row.kind === 'debit' && !row.is_advance ? amount : '';
+    const net = row.is_advance ? 0 : row.kind === 'credit' ? amount : -amount;
+    return [row.transaction_date || '', row.kind === 'credit' ? 'Uang masuk' : 'Uang keluar', row.category || '', row.requester || '', row.description || '', cashbook?.name || '', cashbook?.bank_name || '', incoming, outgoing, net, row.is_reimbursement ? '-' : row.receipt_sent_to_office ? 'Sudah dikirim' : 'Belum dikirim', row.is_reimbursement ? 'Reimbursement' : row.is_advance ? 'Dana talangan' : 'Perusahaan', row.kind === 'debit' && !row.is_reimbursement ? amount : ''];
   });
   const csv = '\ufeff' + [header, ...data].map((line) => line.map(csvCell).join(',')).join('\r\n');
   downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `cashflow-skg-${month}.csv`);

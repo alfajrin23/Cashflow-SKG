@@ -482,3 +482,11 @@ tbody tr:hover { background: #fbfaf6; }
   .invoice-customer-detail tbody td.row-actions::before { margin: 0 auto 0 0; }
   .invoice-customer-detail tbody td.quiet-empty { display: block; grid-column: 1 / -1; }
 }
+.advance-panel { margin-bottom: 20px; }
+.advance-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid #e8e5dc; }
+.advance-item p, .advance-item li { margin: 5px 0; color: #73838c; font-size: .8rem; }
+.advance-item ul { margin: 5px 0; padding-left: 18px; }
+.advance-simulation { padding: 13px; border-radius: 12px; background: #f2f6f4; color: #355c4e; font-size: .8rem; }
+.advance-simulation p { margin: 6px 0 0; line-height: 1.5; }
+.category-recap-total.advance { background: #f9f3e8; border: 1px solid #ebdfc8; }
+@media (max-width: 600px) { .advance-item { flex-direction: column; } }
