@@ -99,3 +99,15 @@ test('batch selection and confirmation show only unpaid balances and totals', ()
   const settled = renderApp({ ...selectedState, reimbursements: payments, selectedAdvances: [] });
   assert.equal((settled.match(/data-advance-select="/g) || []).length, 1);
 });
+
+test('advance history can be hidden and shown without losing selected reimbursements', () => {
+  const selected = { ...state, reimbursements: [payments[0]], selectedAdvances: ['t1'] };
+  const hidden = renderApp({ ...selected, advanceHistoryOpen: false });
+  assert.match(hidden, /data-act="toggle-advance-history" aria-expanded="false" aria-controls="advance-history">Tampilkan riwayat/);
+  assert.match(hidden, /id="advance-history"\s+hidden/);
+  const open = renderApp({ ...selected, advanceHistoryOpen: true });
+  assert.match(open, /aria-expanded="true" aria-controls="advance-history">Sembunyikan riwayat/);
+  assert.match(open, /id="advance-history"\s*>/);
+  assert.match(open, /data-advance-select="t1" checked/);
+  assert.match(open, /1 dipilih - Rp\s*300\.000,00/);
+});

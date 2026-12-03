@@ -14,7 +14,7 @@ const state = {
   configured: isConfigured, session: null, profile: null, profileLoading: false,
   profileError: '', authMode: 'login', authMessage: '', authMessageType: 'info',
   month: now.slice(0, 7), today: now, tab: 'dashboard', transactions: [], reimbursements: [], cashbooks: [], invoices: [], contracts: [],
-  selectedCashbookId: '', selectedAdvances: [], inputLogs: [], profiles: [], category: '', kind: '', search: '', invoiceStatus: '', invoicePaymentStatus: '',
+  selectedCashbookId: '', selectedAdvances: [], advanceHistoryOpen: false, inputLogs: [], profiles: [], category: '', kind: '', search: '', invoiceStatus: '', invoicePaymentStatus: '',
   expandedInvoiceCustomer: null, invoicePeriod: '', invoiceRecapExpanded: false,
   incomeWeek: '', incomePlanPeriod: 'week',
   loading: false, busy: false, error: '', modal: null, toast: null,
@@ -269,6 +269,12 @@ async function handleClick(event) {
   const button = event.target.closest('[data-act]');
   if (!button) return;
   const { act, tab } = button.dataset;
+  if (act === 'toggle-advance-history') {
+    state.advanceHistoryOpen = !state.advanceHistoryOpen;
+    render();
+    app.querySelector('[data-act="toggle-advance-history"]')?.focus();
+    return;
+  }
   if (act === 'category-recap-filter') {
     const category = button.dataset.category || '';
     const kind = button.dataset.kind || '';

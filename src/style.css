@@ -496,3 +496,6 @@ tbody tr:hover { background: #fbfaf6; }
 .advance-item .advance-select { margin-bottom: 8px; }
 .advance-select input { width: 16px; height: 16px; accent-color: #39745b; }
 .advance-confirm-list { margin: 0; padding-left: 20px; font-size: .85rem; line-height: 1.8; }
+.advance-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.advance-panel-heading .panel-heading { flex: 1; }
+@media (max-width: 600px) { .advance-panel-heading { flex-direction: column; } }
