@@ -26,9 +26,11 @@ export async function loadSettings() {
   return data;
 }
 
+const cashbookFields = 'id, name, bank_name, account_number, opening_balance::text, opening_balance_date, created_at';
+
 export async function loadCashbooks() {
   const { data, error } = await supabase.from('cashflow_accounts')
-    .select('id, name, bank_name, account_number, opening_balance, opening_balance_date, created_at')
+    .select(cashbookFields)
     .order('created_at', { ascending: true });
   if (error) throw error;
   return data || [];
@@ -39,7 +41,7 @@ export async function saveCashbook(values, id) {
     ? supabase.from('cashflow_accounts').update(values).eq('id', id)
     : supabase.from('cashflow_accounts').insert({ ...values, workspace_id: workspaceId });
   const { data, error } = await query
-    .select('id, name, bank_name, account_number, opening_balance, opening_balance_date, created_at')
+    .select(cashbookFields)
     .single();
   if (error) throw error;
   return data;

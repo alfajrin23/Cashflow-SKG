@@ -1,5 +1,5 @@
 import { advancePaid, advanceOutstanding, cashTotals } from './advances.js';
-import { CASH_CATEGORIES, esc, formatAmountInput, formatDate, icon, inMonth, money, monthName, number, statusForInvoice } from './helpers.js';
+import { CASH_CATEGORIES, OPENING_BALANCE_PATTERN, esc, formatAmountInput, formatDate, formatOpeningBalanceInput, icon, inMonth, money, monthName, number, statusForInvoice } from './helpers.js';
 
 const button = (label, action, kind = 'primary', glyph = 'plus') =>
   `<button class="button ${kind}" type="button" data-act="${action}">${icon(glyph, 17)}<span>${esc(label)}</span></button>`;
@@ -389,6 +389,10 @@ function accountAccess(state) {
     </section>`;
 }
 
+function openingBalanceField(row, today, label) {
+  return `<label class="field"><span>${label}</span><input name="opening_balance" type="text" inputmode="decimal" lang="id" pattern="${OPENING_BALANCE_PATTERN}" data-money-input="decimal" aria-describedby="opening-balance-hint" required value="${esc(formatOpeningBalanceInput(row.opening_balance))}"><small id="opening-balance-hint" class="form-hint">Gunakan koma dan maksimal dua angka desimal, misalnya 1.004.727,12.</small></label><label class="field"><span>Saldo per tanggal</span><input name="opening_balance_date" type="date" required value="${esc(row.opening_balance_date || today)}"></label>`;
+}
+
 function modal(state) {
   if (!state.modal) return '';
   const { type, row = {} } = state.modal;
@@ -426,11 +430,11 @@ function modal(state) {
     : reimbursement
     ? `<div class="notice"><span>${esc(row.category)} - ${esc(row.requester || 'Pengaju tidak diisi')} - Sisa ${money(outstanding)}</span></div><div class="form-grid"><label class="field"><span>Nominal reimbursement</span><input name="payment_amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(outstanding))}"></label><label class="field"><span>Tanggal pembayaran</span><input name="payment_date" type="date" required min="${esc(row.transaction_date)}" value="${esc(state.today < row.transaction_date ? row.transaction_date : state.today)}"></label></div><p class="form-hint">Pembayaran mengurangi saldo buku kas dan sisa talangan, tanpa menambah biaya kategori.</p>`
     : opening
-    ? `<div class="form-grid"><label class="field"><span>Nominal saldo awal</span><input name="opening_balance" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.opening_balance ?? 0))}"></label><label class="field"><span>Saldo per tanggal</span><input name="opening_balance_date" type="date" required value="${esc(row.opening_balance_date || state.today)}"></label></div><p class="form-hint">Saldo awal menjadi dasar perhitungan saldo berjalan.</p>`
+    ? `<div class="form-grid">${openingBalanceField(row, state.today, 'Nominal saldo awal')}</div><p class="form-hint">Saldo awal menjadi dasar perhitungan saldo berjalan.</p>`
     : cashbook
       ? cashbookEdit
         ? `<div class="form-grid"><label class="field field-wide"><span>Nama buku kas</span><input name="name" required maxlength="80" value="${esc(row.name || '')}" placeholder="Contoh: Rekening Operasional"></label><label class="field"><span>Bank / nama rekening</span><input name="bank_name" maxlength="120" value="${esc(row.bank_name || '')}" placeholder="Contoh: BCA"></label><label class="field"><span>Nomor rekening</span><input name="account_number" maxlength="80" value="${esc(row.account_number || '')}" placeholder="Opsional"></label></div>`
-        : `<div class="form-grid"><label class="field field-wide"><span>Nama buku kas</span><input name="name" required maxlength="80" value="${esc(row.name || '')}" placeholder="Contoh: Rekening Operasional"></label><label class="field"><span>Bank / nama rekening</span><input name="bank_name" maxlength="120" value="${esc(row.bank_name || '')}" placeholder="Contoh: BCA"></label><label class="field"><span>Nomor rekening</span><input name="account_number" maxlength="80" value="${esc(row.account_number || '')}" placeholder="Opsional"></label><label class="field"><span>Saldo awal</span><input name="opening_balance" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.opening_balance ?? 0))}"></label><label class="field"><span>Saldo per tanggal</span><input name="opening_balance_date" type="date" required value="${esc(row.opening_balance_date || state.today)}"></label></div><p class="form-hint">Transaksi dan saldo buku kas baru akan dihitung terpisah dari rekening lainnya.</p>`
+        : `<div class="form-grid"><label class="field field-wide"><span>Nama buku kas</span><input name="name" required maxlength="80" value="${esc(row.name || '')}" placeholder="Contoh: Rekening Operasional"></label><label class="field"><span>Bank / nama rekening</span><input name="bank_name" maxlength="120" value="${esc(row.bank_name || '')}" placeholder="Contoh: BCA"></label><label class="field"><span>Nomor rekening</span><input name="account_number" maxlength="80" value="${esc(row.account_number || '')}" placeholder="Opsional"></label>${openingBalanceField(row, state.today, 'Saldo awal')}</div><p class="form-hint">Transaksi dan saldo buku kas baru akan dihitung terpisah dari rekening lainnya.</p>`
     : contract
       ? `<div class="form-grid"><label class="field field-wide"><span>Nama customer</span><input name="customer" required maxlength="180" value="${esc(row.customer || '')}" placeholder="Nama customer atau perusahaan" autocomplete="organization" ${row.id ? 'readonly' : ''}></label><label class="field field-wide"><span>Nilai kontrak</span><input name="contract_amount" type="text" inputmode="numeric" pattern="[0-9.]*" data-money-input required value="${esc(formatAmountInput(row.contract_amount ?? ''))}"></label></div><p class="form-hint">${row.id ? 'Nilai kontrak tidak boleh lebih kecil dari jumlah yang sudah dibayar.' : 'Nilai kontrak menjadi batas total pembayaran yang dapat dicatat.'}</p>`
       : contractPayment

@@ -34,15 +34,29 @@ export function esc(value = '') {
   })[char]);
 }
 
-export const money = (value) => new Intl.NumberFormat('id-ID', {
+const rupiahFormatter = new Intl.NumberFormat('id-ID', {
   style: 'currency', currency: 'IDR', minimumFractionDigits: 2, maximumFractionDigits: 2,
-}).format(Number(value) || 0);
+});
+export const money = (value) => rupiahFormatter.format(Number(value) ? value : 0);
 
 export const number = (value) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Number(value) || 0);
 export const formatAmountInput = (value) => String(value ?? '')
   .replace(/\D/g, '')
   .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 export const parseAmountInput = (value) => Number(String(value ?? '').replace(/\D/g, '')) || 0;
+
+export const OPENING_BALANCE_PATTERN = String.raw`-?(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{0,2})?`;
+const openingBalancePattern = new RegExp(`^(?:${OPENING_BALANCE_PATTERN})$`);
+const openingBalanceFormatter = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export const formatOpeningBalanceInput = (value) => openingBalanceFormatter.format(value ?? 0);
+
+export function parseOpeningBalanceInput(value) {
+  if (!openingBalancePattern.test(value)) return null;
+  const [whole, fraction = ''] = value.replace(/\./g, '').split(',');
+  return `${whole}.${fraction.padEnd(2, '0')}`;
+}
+
 export const today = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

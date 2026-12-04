@@ -4,7 +4,7 @@ import {
   loadTransactions, loadReimbursements, loadWorkspaceUsers, saveReimbursement, reimburseAdvances, saveCashbook, saveCustomerContract, saveInvoice, saveTransaction,
   setReceiptSentToOffice, setWorkspaceId, setWorkspaceUserRole, supabase,
 } from './db.js';
-import { esc, money, formatAmountInput, parseAmountInput, statusForInvoice, today } from './helpers.js';
+import { esc, money, formatAmountInput, parseAmountInput, parseOpeningBalanceInput, statusForInvoice, today } from './helpers.js';
 import { downloadCashflowCsv, downloadInvoiceCsv } from './csv-exports.js';
 import { renderApp } from './views.js';
 import './style.css';
@@ -538,21 +538,26 @@ function updateAdvanceSimulation() {
 function handleInput(event) {
   const target = event.target;
   if (target.matches('[data-money-input]')) {
+    const decimal = target.dataset.moneyInput === 'decimal';
+    const [whole, ...fraction] = decimal ? target.value.split(',') : [target.value];
+    if (decimal && (!/^-?[0-9.]*$/.test(whole) || ['insertFromPaste', 'insertFromDrop'].includes(event.inputType))) return;
+    const amountCharacters = decimal ? /[^.]/g : /[0-9]/g;
     const start = target.selectionStart ?? target.value.length;
     const end = target.selectionEnd ?? start;
-    const digitsBeforeStart = target.value.slice(0, start).replace(/\D/g, '').length;
-    const digitsBeforeEnd = target.value.slice(0, end).replace(/\D/g, '').length;
-    target.value = formatAmountInput(target.value);
-    const caretForDigits = (count) => {
+    const charactersBeforeStart = target.value.slice(0, start).match(amountCharacters)?.length ?? 0;
+    const charactersBeforeEnd = target.value.slice(0, end).match(amountCharacters)?.length ?? 0;
+    const sign = decimal && whole.startsWith('-') ? '-' : '';
+    target.value = [sign + formatAmountInput(whole), ...fraction].join(',');
+    const caretForCharacters = (count) => {
       if (count === 0) return 0;
       let seen = 0;
       for (let index = 0; index < target.value.length; index += 1) {
-        if (/\d/.test(target.value[index])) seen += 1;
+        if (target.value[index].match(amountCharacters)) seen += 1;
         if (seen === count) return index + 1;
       }
       return target.value.length;
     };
-    target.setSelectionRange(caretForDigits(digitsBeforeStart), caretForDigits(digitsBeforeEnd));
+    target.setSelectionRange(caretForCharacters(charactersBeforeStart), caretForCharacters(charactersBeforeEnd));
     updateAdvanceSimulation();
     return;
   }
@@ -682,6 +687,11 @@ async function handleSubmit(event) {
   }
   if (form.dataset.form !== 'modal') return;
   const values = Object.fromEntries(new FormData(form).entries());
+  const openingBalance = parseOpeningBalanceInput(values.opening_balance);
+  if (form.elements.opening_balance && openingBalance === null) {
+    notify('Gunakan format saldo awal seperti 1.004.727,12.', 'error');
+    return;
+  }
   if (form.dataset.kind === 'transaction' && parseAmountInput(values.amount) < 1) {
     notify('Nominal transaksi harus lebih dari 0.', 'error');
     return;
@@ -819,7 +829,7 @@ async function handleSubmit(event) {
       state.inputLogs = [];
     } else if (form.dataset.kind === 'opening') {
       const cashbook = await saveCashbook({
-        opening_balance: parseAmountInput(values.opening_balance),
+        opening_balance: openingBalance,
         opening_balance_date: values.opening_balance_date,
       }, form.dataset.id);
       state.cashbooks = state.cashbooks.map((book) => book.id === cashbook.id ? cashbook : book);
@@ -829,7 +839,7 @@ async function handleSubmit(event) {
         name: values.name.trim(),
         bank_name: values.bank_name.trim(),
         account_number: values.account_number.trim(),
-        opening_balance: parseAmountInput(values.opening_balance),
+        opening_balance: openingBalance,
         opening_balance_date: values.opening_balance_date,
       });
       state.cashbooks = [...state.cashbooks, cashbook];
