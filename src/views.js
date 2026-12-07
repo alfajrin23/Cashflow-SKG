@@ -259,6 +259,12 @@ function invoices(state) {
   const search = state.search.trim().toLocaleLowerCase('id-ID');
   const outstanding = (row) => Math.max(Number(row.amount || 0) - Number(row.paid_amount || 0), 0);
   const customerKey = (value) => String(value || '').trim().toLocaleLowerCase('id-ID');
+  const matchesCustomerSearch = (customer) => customerKey(customer).includes(search);
+  const matchingContractIds = new Set(search
+    ? state.contracts.filter((contract) => matchesCustomerSearch(contract.customer)).map((contract) => contract.id)
+    : []);
+  const matchesInvoiceSearch = (row) => !search || matchingContractIds.has(row.contract_id)
+    || `${row.customer || ''} ${row.invoice_number || ''} ${row.po_number || ''}`.toLocaleLowerCase('id-ID').includes(search);
   const paymentDate = (row) => row.paid_date || row.invoice_date || '';
   const invoiceMonths = [...new Set(state.invoices.map((row) => row.invoice_date?.slice(0, 7)).filter(Boolean))]
     .sort((a, b) => b.localeCompare(a));
@@ -269,12 +275,12 @@ function invoices(state) {
   const matchesInvoicePaymentStatus = (row) => !state.invoicePaymentStatus
     || (state.invoicePaymentStatus === 'paid' && outstanding(row) === 0)
     || (state.invoicePaymentStatus === 'unpaid' && outstanding(row) > 0);
-  const recapRows = periodInvoices.filter(matchesInvoicePaymentStatus);
-  const recapTotal = recapRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  const paymentHistoryRows = recapRows.filter((row) => !search
-    || `${row.customer} ${row.invoice_number} ${row.po_number}`.toLocaleLowerCase('id-ID').includes(search))
+  const paymentHistoryRows = periodInvoices.filter((row) => matchesInvoicePaymentStatus(row) && matchesInvoiceSearch(row))
     .sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || '')
       || (a.customer || '').localeCompare(b.customer || '', 'id-ID', { sensitivity: 'base' }));
+  const recapTotal = paymentHistoryRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const outstandingRows = search ? paymentHistoryRows : state.invoices;
+  const totalInvoiceOutstanding = outstandingRows.reduce((sum, row) => sum + outstanding(row), 0);
   const paymentHistory = paymentHistoryRows.length
     ? `<div class="table-wrap"><table><thead><tr><th>Customer / proyek</th><th>Tanggal invoice</th><th>No. invoice</th><th>No. PO</th><th class="numeric">Nilai invoice</th><th class="numeric">Sudah dibayar</th><th class="numeric">Sisa tagihan</th><th>Status</th></tr></thead><tbody>${paymentHistoryRows.map((row) => `<tr><td><strong>${esc(row.customer || 'Customer belum dicatat')}</strong></td><td>${formatDate(row.invoice_date)}</td><td>${esc(row.invoice_number)}</td><td>${esc(row.po_number || '—')}</td><td class="numeric">${money(row.amount)}</td><td class="numeric">${money(row.paid_amount)}</td><td class="numeric">${money(outstanding(row))}</td><td>${esc(statusForInvoice(row)[1])}</td></tr>`).join('')}</tbody></table></div>`
     : `<p class="invoice-payment-empty">Tidak ada invoice${state.invoicePeriod ? ` pada ${esc(periodLabel)}` : ' yang tercatat'}.</p>`;
@@ -299,14 +305,8 @@ function invoices(state) {
     const paidTotal = group.rows.reduce((sum, row) => sum + Number(row.paid_amount || 0), 0);
     return { ...group, paidTotal, balance: group.legacy ? 0 : Math.max(group.contractTotal - paidTotal, 0) };
   });
-  const totalContract = contractGroups.reduce((sum, group) => sum + group.contractTotal, 0);
-  const totalInvoiceOutstanding = state.invoices.reduce((sum, row) => sum + outstanding(row), 0);
-  const totalRemaining = contractGroups.reduce((sum, group) => sum + group.balance, 0);
-  const activeContracts = contractGroups.filter((group) => group.balance > 0).length;
-  const paidContracts = contractGroups.filter((group) => group.contractTotal > 0 && group.balance === 0).length;
   const visibleGroups = groups.filter((group) => {
-    const matchesSearch = !search || group.customer.toLocaleLowerCase('id-ID').includes(search)
-      || group.rows.some((row) => `${row.invoice_number} ${row.po_number}`.toLocaleLowerCase('id-ID').includes(search));
+    const matchesSearch = matchesCustomerSearch(group.customer) || group.rows.some(matchesInvoiceSearch);
     const matchesStatus = !state.invoiceStatus
       || (state.invoiceStatus === 'open' && !group.legacy && group.balance > 0)
       || (state.invoiceStatus === 'partial' && group.paidTotal > 0 && group.balance > 0)
@@ -316,10 +316,14 @@ function invoices(state) {
       || group.rows.some(matchesInvoicePaymentStatus);
     return matchesSearch && matchesStatus && matchesSelectedPaymentStatus;
   });
+  const recapContracts = (search ? visibleGroups : groups).filter((group) => !group.legacy);
+  const totalContract = recapContracts.reduce((sum, group) => sum + group.contractTotal, 0);
+  const totalRemaining = recapContracts.reduce((sum, group) => sum + group.balance, 0);
+  const activeContracts = recapContracts.filter((group) => group.balance > 0).length;
+  const paidContracts = recapContracts.filter((group) => group.contractTotal > 0 && group.balance === 0).length;
   const customerCards = visibleGroups.map((group) => {
-    const recordSearch = !search || group.customer.toLocaleLowerCase('id-ID').includes(search);
     const rows = group.rows.filter((row) => matchesInvoicePaymentStatus(row)
-      && (recordSearch || `${row.invoice_number} ${row.po_number}`.toLocaleLowerCase('id-ID').includes(search)))
+      && (matchesCustomerSearch(group.customer) || matchesInvoiceSearch(row)))
       .sort((a, b) => paymentDate(a).localeCompare(paymentDate(b))
         || (a.invoice_number || '').localeCompare(b.invoice_number || '', 'id-ID'));
     const expanded = state.expandedInvoiceCustomer === group.key;
